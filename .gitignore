@@ -1,0 +1,36 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+.env
+
+# Results (large JSON files)
+results/**/*.json
+!results/.gitkeep
+
+# Model weights / checkpoints
+*.bin
+*.pt
+*.safetensors
+*.ckpt
+
+# Calibration data cache
+calibration_data/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/

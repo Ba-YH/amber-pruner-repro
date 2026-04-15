@@ -1,0 +1,45 @@
+# Configuration for LLaMA3.1-8B-Instruct
+model:
+  name: "meta-llama/Llama-3.1-8B-Instruct"
+  dtype: "bfloat16"
+
+pruning:
+  sparsity_ratios:
+    - [2, 4]   # N:M = 2:4
+    - [4, 8]   # N:M = 4:8
+    - [8, 16]  # N:M = 8:16
+  scoring: "robust_norm"  # naive_topk | wanda_like | robust_norm
+
+layer_skipping:
+  always_skip_modules: ["k_proj", "v_proj", "o_proj", "up_proj"]
+  always_prune_modules: ["down_proj"]
+  selective_skip_layers:
+    q_proj: [19, 21, 28, 30, 31]
+    gate_proj: [19, 21, 28, 30, 31]
+
+outstanding_sparse:
+  alpha: 0.10
+  quant_skip:
+    skip_first_n_layers: 5
+    skip_modules: ["down_proj"]
+
+calibration:
+  dataset: "boolq"
+  num_samples: 50
+  max_length: 512
+
+evaluation:
+  zero_shot:
+    - "arc_challenge"
+    - "arc_easy"
+    - "boolq"
+    - "openbookqa"
+    - "piqa"
+    - "rte"
+    - "winogrande"
+    - "mmlu"
+  few_shot:
+    gsm8k:
+      num_shots: 5
+  longbench:
+    - "triviaqa"

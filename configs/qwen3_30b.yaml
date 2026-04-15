@@ -1,0 +1,51 @@
+# Configuration for Qwen3-30B-A3B (MoE)
+model:
+  name: "Qwen/Qwen3-30B-A3B"
+  dtype: "bfloat16"
+
+pruning:
+  sparsity_ratios:
+    - [2, 4]
+    - [4, 8]
+    - [8, 16]
+  # Note: Robust-Norm Scoring is NOT applicable to MoE models
+  # (tokens are dynamically routed to different experts)
+  scoring: "wanda_like"
+
+layer_skipping:
+  always_skip_modules: ["k_proj", "v_proj", "o_proj", "up_proj"]
+  always_prune_modules: ["down_proj"]
+  selective_skip_layers:
+    q_proj: [41, 46, 47]
+    gate_proj: [41, 46, 47]
+
+outstanding_sparse:
+  alpha: 0.10
+  quant_skip:
+    skip_first_n_layers: 0
+    skip_modules: ["gate_proj"]
+  # Hybrid strategy: attention uses static W8A8, MoE uses per-token dynamic
+  hybrid_quant: true
+
+calibration:
+  dataset: "boolq"
+  num_samples: 50
+  max_length: 512
+
+evaluation:
+  zero_shot:
+    - "arc_challenge"
+    - "arc_easy"
+    - "boolq"
+    - "openbookqa"
+    - "piqa"
+    - "rte"
+    - "winogrande"
+    - "mmlu"
+    - "cmmlu"
+    - "ceval"
+  few_shot:
+    gsm8k:
+      num_shots: 5
+  longbench:
+    - "triviaqa"

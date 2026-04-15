@@ -1,0 +1,47 @@
+# Configuration for Qwen2-7B-Instruct
+model:
+  name: "Qwen/Qwen2-7B-Instruct"
+  dtype: "bfloat16"
+
+pruning:
+  sparsity_ratios:
+    - [2, 4]
+    - [4, 8]
+    - [8, 16]
+  scoring: "robust_norm"
+
+layer_skipping:
+  always_skip_modules: ["k_proj", "v_proj", "o_proj", "up_proj"]
+  always_prune_modules: ["down_proj"]
+  selective_skip_layers:
+    q_proj: [0, 6, 23, 26, 27]
+    gate_proj: [0, 6, 23, 26, 27]
+
+outstanding_sparse:
+  alpha: 0.10
+  quant_skip:
+    skip_first_n_layers: 0
+    skip_modules: ["down_proj"]
+
+calibration:
+  dataset: "boolq"
+  num_samples: 50
+  max_length: 512
+
+evaluation:
+  zero_shot:
+    - "arc_challenge"
+    - "arc_easy"
+    - "boolq"
+    - "openbookqa"
+    - "piqa"
+    - "rte"
+    - "winogrande"
+    - "mmlu"
+    - "cmmlu"
+    - "ceval"
+  few_shot:
+    gsm8k:
+      num_shots: 5
+  longbench:
+    - "triviaqa"
