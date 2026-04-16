@@ -10,6 +10,19 @@ Implements the weight-aware scoring functions described in Section 3 of the pape
 import torch
 from typing import Optional
 
+# torch.quantile() crashes on tensors > ~2^24 elements.
+# Subsample to 1M elements for stable percentile estimation.
+_QUANTILE_SAMPLE_SIZE = 1_000_000
+
+
+def _safe_quantile(tensor: torch.Tensor, q: float) -> torch.Tensor:
+    """Compute quantile with subsampling for large tensors."""
+    flat = tensor.flatten()
+    if flat.numel() > _QUANTILE_SAMPLE_SIZE:
+        indices = torch.randperm(flat.numel(), device=flat.device)[:_QUANTILE_SAMPLE_SIZE]
+        flat = flat[indices]
+    return torch.quantile(flat, q)
+
 
 def naive_topk_score(activation: torch.Tensor) -> torch.Tensor:
     """Score activations purely by magnitude (baseline)."""
@@ -61,8 +74,8 @@ def robust_norm_score(
     w = weight.float()
 
     # Step 1: Outlier removal via percentile clipping
-    q_low = torch.quantile(w, low_percentile)
-    q_high = torch.quantile(w, high_percentile)
+    q_low = _safe_quantile(w, low_percentile)
+    q_high = _safe_quantile(w, high_percentile)
     w_clipped = w.clamp(min=q_low.item(), max=q_high.item())
 
     # Step 2: Normalization (zero-mean, unit-variance)
@@ -93,8 +106,8 @@ def precompute_robust_norm_coefficients(
         coefficients: (din,) scaling factors
     """
     w = weight.float()
-    q_low = torch.quantile(w, low_percentile)
-    q_high = torch.quantile(w, high_percentile)
+    q_low = _safe_quantile(w, low_percentile)
+    q_high = _safe_quantile(w, high_percentile)
     w_clipped = w.clamp(min=q_low.item(), max=q_high.item())
 
     mean = w_clipped.mean()
