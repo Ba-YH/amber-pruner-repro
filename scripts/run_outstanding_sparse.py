@@ -54,14 +54,32 @@ def main():
         num_samples=args.calib_samples,
     )
 
-    print(f"Setting up Outstanding-sparse: {args.n}:{args.m}, alpha={args.alpha}")
+    # Map --variant to (scoring, skip_config) the same way run_amber_pruner.py does,
+    # so that "naive"/"ls"/"all" actually mean different things here too.
+    if args.variant == "naive":
+        scoring = "naive_topk"
+        skip_config = {
+            "always_skip_modules": ["k_proj", "v_proj"],
+            "always_prune_modules": ["q_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            "selective_skip_layers": {},
+        }
+    elif args.variant == "ls":
+        scoring = "naive_topk"
+        skip_config = None  # paper defaults
+    else:  # "all"
+        scoring = args.scoring
+        skip_config = None
+
+    print(f"Setting up Outstanding-sparse: {args.n}:{args.m}, alpha={args.alpha}, "
+          f"variant={args.variant}, scoring={scoring}")
     osparse = OutstandingSparse(
         model=model,
         n=args.n,
         m=args.m,
-        scoring=args.scoring,
+        scoring=scoring,
         alpha=args.alpha,
         model_name=args.model,
+        skip_config=skip_config,
         calibration_data=calib_loader,
         num_calibration_samples=args.calib_samples,
     )
