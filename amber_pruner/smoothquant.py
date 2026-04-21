@@ -26,27 +26,67 @@ import torch.nn as nn
 from typing import Dict, List, Optional, Tuple
 
 
-def fake_quantize_per_channel_w8(weight: torch.Tensor) -> torch.Tensor:
-    """Per-output-channel symmetric INT8 fake-quant. weight: (dout, din)."""
+def fake_quantize_weight(
+    weight: torch.Tensor,
+    bits: int = 8,
+    group_size: Optional[int] = None,
+) -> torch.Tensor:
+    """Symmetric fake-quant on weights. weight: (dout, din).
+
+    bits=8: per-output-channel (each row gets its own scale) — default.
+    bits=4: per-group along the input-channel axis (default group_size=128
+            if None is passed in — 4-bit cannot hold a whole din range per
+            row without destroying accuracy).
+    """
     orig_dtype = weight.dtype
     w = weight.float()
-    w_max = w.abs().amax(dim=1, keepdim=True).clamp(min=1e-8)
-    scale = w_max / 127.0
-    q = (w / scale).round().clamp(-128, 127)
-    return (q * scale).to(orig_dtype)
+    dout, din = w.shape
+    qmax = (1 << (bits - 1)) - 1   # 127 for 8, 7 for 4
+    qmin = -(1 << (bits - 1))      # -128 for 8, -8 for 4
+
+    if bits == 4 and group_size is None:
+        group_size = 128
+
+    if group_size is not None:
+        assert din % group_size == 0, (
+            f"din {din} not divisible by group_size {group_size}"
+        )
+        g = w.view(dout, din // group_size, group_size)
+        w_max = g.abs().amax(dim=-1, keepdim=True).clamp(min=1e-8)
+        scale = w_max / qmax
+        q = (g / scale).round().clamp(qmin, qmax)
+        out = (q * scale).view(dout, din)
+    else:
+        w_max = w.abs().amax(dim=1, keepdim=True).clamp(min=1e-8)
+        scale = w_max / qmax
+        q = (w / scale).round().clamp(qmin, qmax)
+        out = q * scale
+
+    return out.to(orig_dtype)
 
 
-def fake_quantize_per_token_a8(x: torch.Tensor) -> torch.Tensor:
-    """Per-token (last-dim) dynamic symmetric INT8 fake-quant."""
+def fake_quantize_activation(x: torch.Tensor, bits: int = 8) -> torch.Tensor:
+    """Per-token (last-dim) dynamic symmetric fake-quant on activations."""
     orig_dtype = x.dtype
     x_f = x.float()
     x_max = x_f.abs().amax(dim=-1, keepdim=True).clamp(min=1e-8)
-    scale = x_max / 127.0
-    q = (x_f / scale).round().clamp(-128, 127)
+    qmax = (1 << (bits - 1)) - 1
+    qmin = -(1 << (bits - 1))
+    scale = x_max / qmax
+    q = (x_f / scale).round().clamp(qmin, qmax)
     return (q * scale).to(orig_dtype)
 
 
-class SmoothQuantW8A8:
+# Backward-compat aliases (main branch code imports these names)
+def fake_quantize_per_channel_w8(w):
+    return fake_quantize_weight(w, bits=8, group_size=None)
+
+
+def fake_quantize_per_token_a8(x):
+    return fake_quantize_activation(x, bits=8)
+
+
+class SmoothQuantFakeQuant:
     """Apply SmoothQuant + W8A8 fake quantization to a LLaMA-style model in-place."""
 
     # Projections fed directly by a RMSNorm — eligible for scale folding.
@@ -64,6 +104,9 @@ class SmoothQuantW8A8:
         model: nn.Module,
         alpha: float = 0.5,
         inverted: bool = False,
+        weight_bits: int = 8,
+        activation_bits: int = 8,
+        weight_group_size: Optional[int] = None,
         skip_first_n_layers: int = 0,
         skip_modules: Optional[List[str]] = None,
         calibration_data=None,
@@ -73,6 +116,9 @@ class SmoothQuantW8A8:
         self.model = model
         self.alpha = alpha
         self.inverted = inverted
+        self.weight_bits = weight_bits
+        self.activation_bits = activation_bits
+        self.weight_group_size = weight_group_size
         self.skip_first_n_layers = skip_first_n_layers
         self.skip_modules = set(skip_modules or [])
         self.calibration_data = calibration_data
@@ -200,17 +246,27 @@ class SmoothQuantW8A8:
 
     @torch.no_grad()
     def _quantize_weights(self):
-        """Per-output-channel INT8 fake-quant on all target Linears."""
+        """Fake-quant weights on all target Linears.
+
+        W8: per-output-channel (group_size=None)
+        W4: per-group along din (group_size=128 by default)
+        """
         for _, _, lin in self._all_target_linears():
-            lin.weight.data = fake_quantize_per_channel_w8(lin.weight.data)
+            lin.weight.data = fake_quantize_weight(
+                lin.weight.data,
+                bits=self.weight_bits,
+                group_size=self.weight_group_size,
+            )
 
     # --- Activation quant hook ------------------------------------------
 
     def _register_activation_hooks(self):
-        """Register per-token A8 fake-quant as forward-pre-hook on each target Linear."""
+        """Register per-token A<act_bits> fake-quant as forward-pre-hook."""
+        act_bits = self.activation_bits
+
         def hook_fn(mod, inputs):
             x = inputs[0]
-            return (fake_quantize_per_token_a8(x),) + inputs[1:]
+            return (fake_quantize_activation(x, bits=act_bits),) + inputs[1:]
 
         for _, _, lin in self._all_target_linears():
             h = lin.register_forward_pre_hook(hook_fn)
